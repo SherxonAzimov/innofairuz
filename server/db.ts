@@ -2,24 +2,38 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import * as schema from "@shared/schema";
 
-if (!process.env.DATABASE_URL) {
-  throw new Error("DATABASE_URL environment variable is not set");
+let pool: Pool | null = null;
+
+function getPool(): Pool {
+  if (!process.env.DATABASE_URL) {
+    throw new Error("DATABASE_URL environment variable is not set");
+  }
+
+  if (!pool) {
+    pool = new Pool({ connectionString: process.env.DATABASE_URL });
+    pool.on("error", (err) => {
+      console.error("Unexpected error on idle client", err);
+    });
+  }
+
+  return pool;
 }
 
-// Create pool with error handling
-let pool: Pool;
-try {
-  pool = new Pool({ connectionString: process.env.DATABASE_URL });
-  
-  // Test connection
-  pool.on("error", (err) => {
-    console.error("Unexpected error on idle client", err);
-  });
-} catch (error: any) {
-  console.error("Failed to create database pool:", error?.message || error);
-  throw error;
+let dbInstance: ReturnType<typeof drizzle<typeof schema>> | null = null;
+
+function getDb() {
+  if (!dbInstance) {
+    dbInstance = drizzle(getPool(), { schema });
+  }
+  return dbInstance;
 }
 
-export const db = drizzle(pool, { schema });
+export const db = new Proxy({} as ReturnType<typeof drizzle<typeof schema>>, {
+  get(_target, prop) {
+    const instance = getDb();
+    const value = (instance as unknown as Record<string | symbol, unknown>)[prop];
+    return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(instance) : value;
+  },
+});
 
 
